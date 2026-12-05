@@ -26,8 +26,8 @@ jobs:
     name: Detect changed accounts
     runs-on: ubuntu-latest
     outputs:
-      dev: ${{ steps.accounts.outputs.dev }}
-      prod: ${{ steps.accounts.outputs.prod }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      any: ${{ steps.matrix.outputs.any }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,12 +44,21 @@ jobs:
           echo "dev=$dev" >> "$GITHUB_OUTPUT"
           echo "prod=$prod" >> "$GITHUB_OUTPUT"
 
+      - name: Build the account matrix
+        id: matrix
+        env:
+          DEV: ${{ steps.accounts.outputs.dev }}
+          PROD: ${{ steps.accounts.outputs.prod }}
+        run: |
+          set -euo pipefail
+          matrix="$(.github/scripts/account-matrix.sh "$DEV" "$PROD" plan)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "any=$(jq -r '.include | length > 0' <<<"$matrix")" >> "$GITHUB_OUTPUT"
+
   plan:
     name: Plan ${{ matrix.env }}
     needs: changes
-    if: >-
-      (matrix.env == 'dev' && needs.changes.outputs.dev == 'run') ||
-      (matrix.env == 'prod' && needs.changes.outputs.prod == 'run')
+    if: needs.changes.outputs.any == 'true'
     runs-on: ubuntu-latest
     environment: ${{ matrix.github_environment }}
     permissions:
@@ -58,14 +67,7 @@ jobs:
       pull-requests: write
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - env: dev
-            account_dir: aws-delphi-dev
-            github_environment: dev-plan
-          - env: prod
-            account_dir: aws-delphi-prod
-            github_environment: prod-plan
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     env:
       ACCOUNT_ENV: ${{ matrix.env }}
       AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}

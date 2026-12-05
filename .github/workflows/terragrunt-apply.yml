@@ -47,12 +47,12 @@ permissions:
 
 jobs:
   changes:
-    name: Detect changed accounts
-    if: github.event_name == 'push'
+    name: Select accounts
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
-      dev: ${{ steps.accounts.outputs.dev }}
-      prod: ${{ steps.accounts.outputs.prod }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      any: ${{ steps.matrix.outputs.any }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,6 +61,7 @@ jobs:
 
       - name: Compare the push with its parent
         id: accounts
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           eval "$(.github/scripts/changed-accounts.sh \
@@ -69,18 +70,31 @@ jobs:
           echo "dev=$dev" >> "$GITHUB_OUTPUT"
           echo "prod=$prod" >> "$GITHUB_OUTPUT"
 
+      - name: Build the account matrix
+        id: matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED: ${{ inputs.environment }}
+          DEV: ${{ steps.accounts.outputs.dev }}
+          PROD: ${{ steps.accounts.outputs.prod }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$SELECTED" in
+              dev) DEV=run; PROD=skip ;;
+              prod) DEV=skip; PROD=run ;;
+              both) DEV=run; PROD=run ;;
+              *) echo "Unknown environment: $SELECTED" >&2; exit 1 ;;
+            esac
+          fi
+          matrix="$(.github/scripts/account-matrix.sh "$DEV" "$PROD" apply)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "any=$(jq -r '.include | length > 0' <<<"$matrix")" >> "$GITHUB_OUTPUT"
+
   apply:
     name: Apply ${{ matrix.env }}
     needs: changes
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      !cancelled() &&
-      (needs.changes.result == 'success' || needs.changes.result == 'skipped') &&
-      (
-        (github.event_name == 'workflow_dispatch' && (inputs.environment == 'both' || inputs.environment == matrix.env)) ||
-        (github.event_name == 'push' && matrix.env == 'dev' && needs.changes.outputs.dev == 'run') ||
-        (github.event_name == 'push' && matrix.env == 'prod' && needs.changes.outputs.prod == 'run')
-      )
+    if: needs.changes.outputs.any == 'true'
     runs-on: ubuntu-latest
     environment: ${{ matrix.github_environment }}
     concurrency:
@@ -91,14 +105,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - env: dev
-            account_dir: aws-delphi-dev
-            github_environment: dev
-          - env: prod
-            account_dir: aws-delphi-prod
-            github_environment: prod
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     env:
       ACCOUNT_ENV: ${{ matrix.env }}
       AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
