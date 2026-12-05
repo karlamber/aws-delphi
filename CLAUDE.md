@@ -21,10 +21,6 @@ cd aws-delphi-dev/us-east-1/argus/rds && terragrunt plan
 
 # Plan every unit in an account (first run also creates the state bucket)
 cd aws-delphi-dev && terragrunt plan --backend-bootstrap --all
-
-# Formatting
-terraform fmt -recursive tf-modules
-terragrunt hcl fmt
 ```
 
 Tool versions are pinned in `.github/terraform-versions.env` (Terraform must satisfy the modules' `required_version = "~> 1.14.0"`; change that file in the same PR when the constraint moves). The per-unit `before_hook` runs `tfenv use` when tfenv is installed.
@@ -43,7 +39,7 @@ Tool versions are pinned in `.github/terraform-versions.env` (Terraform must sat
 
 ## CI (`.github/`)
 
-PRs run a speculative plan (`terragrunt-plan.yml`, required check `Terragrunt plan`), posted as a PR comment. A merge to `main` re-plans and applies (`terragrunt-apply.yml`); prod waits on the `prod` GitHub Environment reviewers. `terragrunt-drift.yml` plans weekly and opens an issue on drift. Unit selection: `.github/scripts/select-units.sh` diffs the commit range. Changes to `root.hcl` or `tf-modules/` select **all** units in both accounts; otherwise it selects the changed units plus their dependents. A plan that destroys resources fails unless the PR has the `allow-destroy` label. CI writes `account.hcl` from Environment variables via `render-account-hcl.sh`. The OIDC provider and the IaC plan/apply role units (`github_oidc_provider`, `github_oidc_iac_plan`, `github_oidc_iac_apply`) are applied only from a laptop, because the pipeline may not widen its own trust.
+A plan that destroys resources needs the `allow-destroy` PR label. The OIDC provider and the IaC plan/apply role units are applied only from a laptop. See `.github/CLAUDE.md`.
 
 ## Conventions (from `.cursor/rules/`)
 
